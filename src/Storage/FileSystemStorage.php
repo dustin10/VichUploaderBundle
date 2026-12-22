@@ -98,8 +98,7 @@ final class FileSystemStorage extends AbstractStorage
         foreach ($iterator as $file) {
             if ($file->isFile()) {
                 // Return path relative to upload destination
-                $relativePath = \substr($file->getPathname(), \strlen($uploadDestination) + 1);
-                $relativePath = $this->convertWindowsDirectorySeparator($relativePath);
+                $relativePath = $this->convertWindowsDirectorySeparator($iterator->getSubPathname());
 
                 // Get file modification time
                 $mtime = @\filemtime($file->getPathname());
