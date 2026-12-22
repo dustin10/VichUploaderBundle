@@ -224,10 +224,7 @@ final class CleanupCommand extends Command
                                 ? $uploadDir.'/'.$fileName
                                 : $fileName;
 
-                            // Normalise path separators
-                            $relativePath = \str_replace('\\', '/', $relativePath);
-
-                            $referencedFiles[$relativePath] = true;
+                            $referencedFiles[$this->normalisePath($relativePath)] = true;
                         }
                     }
 
@@ -325,7 +322,11 @@ final class CleanupCommand extends Command
         $io->text(\sprintf('Found %d file(s) in storage (matching age criteria).', $fileCount));
 
         // Find orphaned files
-        $orphanedFiles = \array_diff_key($storageFiles, $referencedFiles);
+        $orphanedFiles = \array_filter(
+            $storageFiles,
+            fn (int|string $path): bool => !isset($referencedFiles[$this->normalisePath((string) $path)]),
+            \ARRAY_FILTER_USE_KEY
+        );
 
         $io->text(\sprintf('Found %d orphaned file(s).', \count($orphanedFiles)));
 
@@ -382,6 +383,13 @@ final class CleanupCommand extends Command
         }
 
         return $deleted;
+    }
+
+    private function normalisePath(string $path): string
+    {
+        $segments = \explode('/', \str_replace('\\', '/', $path));
+
+        return \implode('/', \array_filter($segments, static fn (string $segment): bool => '' !== $segment && '.' !== $segment));
     }
 
     private function getManagerForClass(string $className): ?ObjectManager
