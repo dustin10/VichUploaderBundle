@@ -6,6 +6,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Test;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\HttpFoundation\File\File;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Vich\TestBundle\Entity\Image;
 
@@ -309,5 +310,56 @@ final class CleanupCommandTest extends WebTestCase
             $uploadsDir.\DIRECTORY_SEPARATOR.$filename,
             "File should still exist because it's too recent"
         );
+    }
+
+    #[Test]
+    public function cleanupCommandKeepsReferencedFilesWhenRowsAreDeletedDuringTheScan(): void
+    {
+        $client = self::createClient();
+        $this->loadFixtures($client);
+
+        /** @var EntityManagerInterface $em */
+        $em = self::getKernelContainer($client)->get('doctrine')->getManager();
+        $uploadsDir = $this->getUploadsDir($client);
+
+        if (!\is_dir($uploadsDir)) {
+            \mkdir($uploadsDir, recursive: true);
+        }
+
+        foreach (['a', 'b', 'c', 'd'] as $name) {
+            $image = new Image();
+            $image->setTitle($name);
+            $image->setImageFile(new File("$uploadsDir/paging-$name.png", false)); // sets "updatedAt"
+            $image->setImageName("paging-$name.png");
+            $em->persist($image);
+            \touch("$uploadsDir/paging-$name.png", \time() - 7200);
+        }
+
+        $em->flush();
+        $em->clear();
+
+        // another request deletes the first image once the command has begun to read
+        $em->getEventManager()->addEventListener('postLoad', new class($em) {
+            private bool $done = false;
+
+            public function __construct(private readonly EntityManagerInterface $em)
+            {
+            }
+
+            public function postLoad(): void
+            {
+                if (!$this->done) {
+                    $this->done = true;
+                    $this->em->getConnection()->executeStatement("DELETE FROM Image WHERE title = 'a'");
+                }
+            }
+        });
+
+        $commandTester = new CommandTester((new Application($client->getKernel()))->find('vich:cleanup'));
+        $commandTester->execute(['--force' => true, '--batch-size' => '2']);
+
+        foreach (['b', 'c', 'd'] as $name) {
+            self::assertFileExists("$uploadsDir/paging-$name.png");
+        }
     }
 }

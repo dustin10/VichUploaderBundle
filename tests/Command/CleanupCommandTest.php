@@ -665,14 +665,20 @@ final class CleanupCommandTest extends AbstractCommandTestCase
             ->willReturn(\count($entities));
         $query
             ->method('getResult')
-            ->willReturn($entities);
+            ->willReturnOnConsecutiveCalls($entities, []);
 
         $qb = $this->createStub(TestQueryBuilderInterface::class);
         $qb
             ->method('select')
             ->willReturnSelf();
         $qb
-            ->method('setFirstResult')
+            ->method('orderBy')
+            ->willReturnSelf();
+        $qb
+            ->method('andWhere')
+            ->willReturnSelf();
+        $qb
+            ->method('setParameter')
             ->willReturnSelf();
         $qb
             ->method('setMaxResults')
