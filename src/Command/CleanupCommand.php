@@ -196,15 +196,40 @@ final class CleanupCommand extends Command
                 $io->text(\sprintf('Processing %d entities...', $totalCount));
             }
 
-            // Process in batches
-            $offset = 0;
+            // Process in batches. Each batch starts after the last identifier of the previous one, not at an
+            // offset: rows that other processes delete or update meanwhile must not hide the next ones,
+            // since the files of entities not seen here are removed.
+            $metadata = $objectManager->getClassMetadata($className);
+            $identifier = $metadata->getIdentifierFieldNames();
+            $lastId = null;
 
-            while ($offset < $totalCount) {
-                $entities = $qb
-                    ->setFirstResult($offset)
-                    ->setMaxResults($batchSize)
-                    ->getQuery()
-                    ->getResult();
+            while (true) {
+                $batch = (clone $qb)->setMaxResults($batchSize);
+
+                foreach ($identifier as $i => $idField) {
+                    0 === $i ? $batch->orderBy('e.'.$idField) : $batch->addOrderBy('e.'.$idField);
+                }
+
+                if (null !== $lastId) {
+                    $after = [];
+                    $equal = '';
+
+                    foreach ($identifier as $i => $idField) {
+                        $after[] = \sprintf('(%se.%s > :vich_id_%d)', $equal, $idField, $i);
+                        $equal .= \sprintf('e.%s = :vich_id_%d AND ', $idField, $i);
+                        $batch->setParameter('vich_id_'.$i, $lastId[$idField], $metadata->getTypeOfField($idField));
+                    }
+
+                    $batch->andWhere(\implode(' OR ', $after));
+                }
+
+                $entities = $batch->getQuery()->getResult();
+
+                if ([] === $entities) {
+                    break;
+                }
+
+                $lastId = $metadata->getIdentifierValues($entities[\array_key_last($entities)]);
 
                 foreach ($entities as $entity) {
                     foreach ($fields as $fieldName => $field) {
@@ -239,8 +264,6 @@ final class CleanupCommand extends Command
                 // Clear object manager to free memory
                 /* @var \Doctrine\Persistence\ObjectManager $objectManager */
                 $objectManager->clear();
-
-                $offset += $batchSize;
             }
 
             if (null !== $progressBar) {
