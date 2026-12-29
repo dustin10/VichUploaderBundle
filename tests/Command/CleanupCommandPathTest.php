@@ -24,6 +24,7 @@ final class CleanupCommandPathTest extends AbstractCommandTestCase
         yield 'leading slash' => ['/images', 'images'];
         yield 'doubled slash' => ['a//b', 'a/b'];
         yield 'dot segment' => ['./images', 'images'];
+        yield 'parent segment' => ['a/../images', 'images'];
     }
 
     #[Test]

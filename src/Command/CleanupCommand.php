@@ -389,7 +389,19 @@ final class CleanupCommand extends Command
     {
         $segments = \explode('/', \str_replace('\\', '/', $path));
 
-        return \implode('/', \array_filter($segments, static fn (string $segment): bool => '' !== $segment && '.' !== $segment));
+        $normalised = [];
+        foreach ($segments as $segment) {
+            if ('' === $segment || '.' === $segment) {
+                continue;
+            }
+            if ('..' === $segment && [] !== $normalised && '..' !== \end($normalised)) {
+                \array_pop($normalised);
+            } else {
+                $normalised[] = $segment;
+            }
+        }
+
+        return \implode('/', $normalised);
     }
 
     private function getManagerForClass(string $className): ?ObjectManager
