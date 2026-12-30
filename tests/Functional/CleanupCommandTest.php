@@ -8,6 +8,9 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\File\File;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Vich\TestBundle\Doctrine\BinaryId;
+use Vich\TestBundle\Entity\Album;
+use Vich\TestBundle\Entity\AlbumImage;
 use Vich\TestBundle\Entity\Image;
 
 /**
@@ -360,6 +363,42 @@ final class CleanupCommandTest extends WebTestCase
 
         foreach (['b', 'c', 'd'] as $name) {
             self::assertFileExists("$uploadsDir/paging-$name.png");
+        }
+    }
+
+    #[Test]
+    public function cleanupCommandKeepsReferencedFilesWhenTheIdentifierHasAnAssociation(): void
+    {
+        $client = self::createClient();
+        $this->loadFixtures($client);
+
+        /** @var EntityManagerInterface $em */
+        $em = self::getKernelContainer($client)->get('doctrine')->getManager();
+        $uploadsDir = $this->getUploadsDir($client);
+
+        if (!\is_dir($uploadsDir)) {
+            \mkdir($uploadsDir, recursive: true);
+        }
+
+        $names = [];
+
+        foreach (\range(1, 5) as $i) {
+            $names[] = $name = "album-$i.png";
+            \touch("$uploadsDir/$name", \time() - 7200);
+
+            $album = new Album(new BinaryId(\hex2bin('019b7000000070008000').\pack('nN', 0, $i)));
+            $em->persist($album);
+            $em->persist(new AlbumImage(1, $album, $name));
+        }
+
+        $em->flush();
+        $em->clear();
+
+        $commandTester = new CommandTester((new Application($client->getKernel()))->find('vich:cleanup'));
+        $commandTester->execute(['--force' => true, '--batch-size' => '2']);
+
+        foreach ($names as $name) {
+            self::assertFileExists("$uploadsDir/$name");
         }
     }
 }

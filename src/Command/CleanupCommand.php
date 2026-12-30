@@ -21,6 +21,7 @@ final class CleanupCommand extends Command
     public const int DEFAULT_MIN_AGE_MINUTES = 60;
     public const int DEFAULT_BATCH_SIZE = 1000;
     public const int MAX_BATCH_SIZE = 10000;
+    private const int MAX_ENUM_VALUES = 65535;
 
     /**
      * @param ManagerRegistry[] $managerRegistries
@@ -196,41 +197,8 @@ final class CleanupCommand extends Command
                 $io->text(\sprintf('Processing %d entities...', $totalCount));
             }
 
-            // Process in batches. Each batch starts after the last identifier of the previous one, not at an
-            // offset: rows that other processes delete or update meanwhile must not hide the next ones,
-            // since the files of entities not seen here are removed.
-            $metadata = $objectManager->getClassMetadata($className);
-            $identifier = $metadata->getIdentifierFieldNames();
-            $lastId = null;
-
-            while (true) {
-                $batch = (clone $qb)->setMaxResults($batchSize);
-
-                foreach ($identifier as $i => $idField) {
-                    0 === $i ? $batch->orderBy('e.'.$idField) : $batch->addOrderBy('e.'.$idField);
-                }
-
-                if (null !== $lastId) {
-                    $after = [];
-                    $equal = '';
-
-                    foreach ($identifier as $i => $idField) {
-                        $after[] = \sprintf('(%se.%s > :vich_id_%d)', $equal, $idField, $i);
-                        $equal .= \sprintf('e.%s = :vich_id_%d AND ', $idField, $i);
-                        $batch->setParameter('vich_id_'.$i, $lastId[$idField], $metadata->getTypeOfField($idField));
-                    }
-
-                    $batch->andWhere(\implode(' OR ', $after));
-                }
-
-                $entities = $batch->getQuery()->getResult();
-
-                if ([] === $entities) {
-                    break;
-                }
-
-                $lastId = $metadata->getIdentifierValues($entities[\array_key_last($entities)]);
-
+            // Process in batches
+            foreach ($this->readBatches($objectManager, $qb, $className, $totalCount, $batchSize) as $entities) {
                 foreach ($entities as $entity) {
                     foreach ($fields as $fieldName => $field) {
                         \assert(\is_string($fieldName));
@@ -419,5 +387,64 @@ final class CleanupCommand extends Command
         }
 
         return null;
+    }
+
+    /**
+     * Reads every entity once, even if other processes add or delete rows meanwhile: the files of an entity that is
+     * not seen here are removed. This is why there is no offset, which skips rows when earlier ones are deleted.
+     *
+     * @param class-string $className
+     *
+     * @return iterable<non-empty-list<object>>
+     */
+    private function readBatches(ObjectManager $objectManager, object $qb, string $className, int $totalCount, int $batchSize): iterable
+    {
+        $metadata = $objectManager->getClassMetadata($className);
+        $identifier = $metadata->getIdentifierFieldNames();
+        $idField = $identifier[0] ?? '';
+        $idType = $metadata->getTypeOfField($idField);
+
+        // Batches can only start after the last id if the database compares ids in the order it sorts them. This is not
+        // so for a MySQL ENUM, but that can't have so many values. Other identifiers are read with a single query.
+        $isInteger = \in_array($idType, ['smallint', 'integer', 'bigint'], true);
+
+        if (1 !== \count($identifier) || null === $idType || (!$isInteger && $totalCount <= self::MAX_ENUM_VALUES)) {
+            $entities = [];
+
+            foreach ($qb->getQuery()->toIterable() as $entity) {
+                $entities[] = $entity;
+
+                if (\count($entities) === $batchSize) {
+                    yield $entities;
+                    $entities = [];
+                }
+            }
+
+            if ([] !== $entities) {
+                yield $entities;
+            }
+
+            return;
+        }
+
+        $qb->orderBy('e.'.$idField)->setMaxResults($batchSize);
+        $lastId = null;
+
+        while ([] !== $entities = $qb->getQuery()->getResult()) {
+            $previousId = $lastId;
+            $lastId = $metadata->getIdentifierValues($entities[\array_key_last($entities)])[$idField];
+
+            if (\is_object($lastId) ? $lastId == $previousId : $lastId === $previousId) {
+                throw new \RuntimeException(\sprintf('Could not read all entities of class "%s": the database returns the same ones again.', $className));
+            }
+
+            if (null === $previousId) {
+                $qb->andWhere(\sprintf('e.%s > :vich_last_id', $idField));
+            }
+
+            $qb->setParameter('vich_last_id', $lastId, $idType);
+
+            yield $entities;
+        }
     }
 }
