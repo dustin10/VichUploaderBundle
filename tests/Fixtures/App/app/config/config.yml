@@ -27,6 +27,8 @@ doctrine:
     dbal:
         driver: "pdo_sqlite"
         path:   "%kernel.cache_dir%/database.db3"
+        types:
+            binary_id: Vich\TestBundle\Doctrine\BinaryIdType
 
     orm:
         auto_mapping: true

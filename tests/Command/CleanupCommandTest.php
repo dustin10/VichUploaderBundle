@@ -664,7 +664,7 @@ final class CleanupCommandTest extends AbstractCommandTestCase
             ->method('getSingleScalarResult')
             ->willReturn(\count($entities));
         $query
-            ->method('getResult')
+            ->method('toIterable')
             ->willReturn($entities);
 
         $qb = $this->createStub(TestQueryBuilderInterface::class);

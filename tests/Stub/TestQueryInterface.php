@@ -10,7 +10,7 @@ interface TestQueryInterface
     public function getSingleScalarResult(): mixed;
 
     /**
-     * @return array<mixed>
+     * @return iterable<mixed>
      */
-    public function getResult(): array;
+    public function toIterable(): iterable;
 }
