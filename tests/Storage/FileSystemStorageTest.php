@@ -483,6 +483,41 @@ final class FileSystemStorageTest extends StorageTestCase
         }
     }
 
+    public static function trailingSlashProvider(): iterable
+    {
+        yield 'one trailing slash' => ['/'];
+        yield 'several trailing slashes' => ['///'];
+    }
+
+    #[Test]
+    #[DataProvider('trailingSlashProvider')]
+    public function listFilesWithTrailingSlashDestination(string $slashes): void
+    {
+        // vfsStream cannot traverse paths with repeated slashes, so use the real filesystem
+        $uploadDir = \sys_get_temp_dir().'/'.\uniqid('vich_list_files_', true);
+        \mkdir($uploadDir.'/subdir', 0o777, true);
+        \file_put_contents($uploadDir.'/file1.txt', 'content1');
+        \file_put_contents($uploadDir.'/subdir/file2.txt', 'content2');
+
+        $this->mapping
+            ->expects($this->once())
+            ->method('getUploadDestination')
+            ->willReturn($uploadDir.$slashes);
+
+        try {
+            $files = \iterator_to_array($this->storage->listFiles($this->mapping), false);
+        } finally {
+            \unlink($uploadDir.'/subdir/file2.txt');
+            \unlink($uploadDir.'/file1.txt');
+            \rmdir($uploadDir.'/subdir');
+            \rmdir($uploadDir);
+        }
+
+        $paths = \array_map(static fn ($file) => $file->path, $files);
+        \sort($paths);
+        self::assertSame(['file1.txt', 'subdir/file2.txt'], $paths);
+    }
+
     #[Test]
     public function listFilesWithEmptyDirectory(): void
     {
